@@ -1,0 +1,126 @@
+# 项目名：容器、网络、数据卷名都会带上这个前缀
+name: harness
+
+# x- 开头的顶层字段 compose 会忽略，专门用来放可复用的配置片段；&app 定义锚点
+x-app: &app
+  build:
+    context: .
+  env_file: .env.docker # 所有应用服务共用同一份环境变量文件
+  restart: unless-stopped # 异常退出自动重启，手动 stop 的除外
+
+services:
+  postgres:
+    # 自带 pgvector 扩展的 PG 17 镜像（RAG 的向量检索需要）
+    image: pgvector/pgvector:pg17
+    container_name: harness-postgres
+    environment:
+      POSTGRES_USER: harness
+      POSTGRES_PASSWORD: harness
+      POSTGRES_DB: harness
+    ports:
+      - "5433:5432" # 宿主机:容器。宿主机用 5433，避免和本机已安装的 PG 冲突
+    volumes:
+      - pgdata:/var/lib/postgresql/data # 命名卷持久化数据，删除容器数据也不会丢
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harness"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    container_name: harness-redis
+    # 开启 AOF 持久化：重启后队列中的任务和吊销的令牌不会丢失
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  rustfs:
+    image: rustfs/rustfs:1.0.6
+    container_name: harness-rustfs
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_CONSOLE_ENABLE: "true" # 加引号：YAML 中裸写 true 会被解析成布尔值，环境变量需要字符串
+    ports:
+      - "9000:9000" # S3 API 端口，浏览器访问预签名 URL 也走这里
+      - "9001:9001" # Web 管理控制台
+    volumes:
+      - rustfsdata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # 一次性任务：执行数据库迁移，成功后退出
+  migrate:
+    # <<: *app 把锚点里的配置合并进来，下面写的同名字段会覆盖它
+    <<: *app
+    # 同时指定 build 和 image：构建出的镜像命名为 harness-api，api、beat 直接复用，不用重复构建
+    image: harness-api
+    command: ["alembic", "upgrade", "head"]
+    restart: "no" # 覆盖锚点的 unless-stopped：一次性任务执行完就退出，不能重启；"no" 必须加引号
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    image: harness-api
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully # 迁移成功后才启动 API
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy # API 启动时要确保 bucket 存在，必须等对象存储就绪
+    healthcheck:
+      # slim 镜像里没有 curl，用 Python 标准库发请求；非 2xx 时 urlopen 抛异常，退出码非 0 即判定不健康
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    <<: *app
+    image: harness-worker
+    # 覆盖锚点里的 build：传入构建参数，构建带 OCR 依赖的独立镜像
+    build:
+      context: .
+      args:
+        INSTALL_OCR: "true"
+    # -Q 同时消费默认队列 celery 和 RAG 队列 rag；--concurrency 2：OCR 吃内存，并发不宜太高
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "-l", "info", "-Q", "celery,rag", "--concurrency", "2"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rustfs:
+        condition: service_healthy # RAG 解析要从对象存储读文件
+
+  # 定时任务调度器：只负责按时间投递任务，必须只运行一个实例，否则任务会被重复投递
+  beat:
+    <<: *app
+    image: harness-api
+    command: ["celery", "-A", "app.worker.celery_app", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+    # 列表写法只保证启动顺序，不等待健康检查
+    depends_on:
+      - redis
+
+# 声明命名卷，由 Docker 管理存储位置；docker compose down -v 才会删除
+volumes:
+  pgdata:
+  redisdata:
+  rustfsdata:

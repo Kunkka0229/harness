@@ -1,0 +1,87 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+}
+
+/* 通用小组件（Tailwind v4 用 @utility 定义，才能被其他 @apply 复用） */
+@utility btn {
+  @apply inline-flex items-center justify-center gap-1 rounded-md px-3 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-indigo-600 text-white hover:bg-indigo-500;
+}
+@utility btn-ghost {
+  @apply btn text-slate-600 hover:bg-slate-100;
+}
+@utility btn-danger {
+  @apply btn text-red-600 hover:bg-red-50;
+}
+@utility input {
+  @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100;
+}
+@utility card {
+  @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+}
+
+/* AI 回复的 Markdown 排版 */
+.markdown {
+  @apply text-sm leading-relaxed break-words;
+}
+.markdown p {
+  @apply my-2;
+}
+.markdown ul {
+  @apply my-2 list-disc pl-5;
+}
+.markdown ol {
+  @apply my-2 list-decimal pl-5;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  @apply mt-3 mb-2 font-semibold;
+}
+.markdown code {
+  @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-[0.85em];
+}
+.markdown pre {
+  @apply my-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-slate-100;
+}
+.markdown pre code {
+  @apply bg-transparent p-0 text-slate-100;
+}
+.markdown a {
+  @apply text-indigo-600 underline;
+}
+.markdown blockquote {
+  @apply my-2 border-l-4 border-slate-200 pl-3 text-slate-500;
+}
+.markdown table {
+  @apply my-2 border-collapse text-xs;
+}
+.markdown th,
+.markdown td {
+  @apply border border-slate-200 px-2 py-1;
+}
+
+/* 流式生成中：在最后一个块元素末尾显示闪烁光标 */
+.markdown.streaming > :last-child::after {
+  content: '▍';
+  @apply ml-0.5 animate-pulse text-indigo-500;
+}
+
+/* 回答里的引用编号 [1]（第 14 课）：点击打开来源文件 */
+.markdown sup.cite {
+  @apply mx-px cursor-pointer rounded bg-indigo-50 px-0.5 text-[0.7em] font-medium text-indigo-600 hover:bg-indigo-100;
+}
